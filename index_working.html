@@ -1,0 +1,678 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3D Third-Person Fox Game - Sunset Environment</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      font-family: Arial, sans-serif;
+      user-select: none;
+    }
+    #instructions {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0, 0, 0, 0.7);
+      color: white;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      z-index: 10;
+    }
+    #loading {
+      font-size: 14px;
+      color: #aaa;
+      margin-top: 10px;
+    }
+  </style>
+  <!-- Three.js and GLTFLoader -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+</head>
+<body>
+
+  <div id="instructions">
+    <h1>Click to Play</h1>
+    <p><strong>WASD</strong>: Walk | <strong>Shift + WASD</strong>: Fast Run | <strong>Space</strong>: Jump</p>
+    <div id="loading">Loading model...</div>
+  </div>
+
+  <script>
+    // --- SCENE SETUP ---
+    const scene = new THREE.Scene();
+    
+    // Sunset sky background color & matching fog
+    const sunsetSkyColor = 0xcc5522;
+    const sunsetFogColor = 0xd96836;
+    scene.background = new THREE.Color(sunsetSkyColor);
+    scene.fog = new THREE.FogExp2(sunsetFogColor, 0.0035);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 2500);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.9;
+    document.body.appendChild(renderer.domElement);
+
+    const clock = new THREE.Clock();
+    const modelYOffset = 1.2;
+
+    // --- AUDIO SETUP ---
+    const listener = new THREE.AudioListener();
+    camera.add(listener);
+
+    // Continuous Live Stream
+    const bgStream = new Audio('https://stream.zeno.fm/f3wvbbqmdg8uv');
+    bgStream.crossOrigin = "anonymous";
+    bgStream.loop = true;
+    bgStream.volume = 0.15;
+
+    // Procedural Footstep Generator
+    function playFootstepSound(isFast) {
+      const audioCtx = listener.context;
+      if (audioCtx.state === 'suspended') return;
+
+      const bufferSize = audioCtx.sampleRate * (isFast ? 0.08 : 0.10);
+      const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+      const data = buffer.getChannelData(0);
+
+      for (let i = 0; i < bufferSize; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.3));
+      }
+
+      const noise = audioCtx.createBufferSource();
+      noise.buffer = buffer;
+
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(isFast ? 100 : 150, audioCtx.currentTime);
+
+      const gain = audioCtx.createGain();
+      const stepVolume = isFast ? 0.5 : 0.20;
+      gain.gain.setValueAtTime(stepVolume, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + (isFast ? 0.08 : 0.10));
+
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(audioCtx.destination);
+
+      noise.start();
+    }
+
+    // --- LIGHTING (SUNSET & SHADOWS) ---
+    const ambientLight = new THREE.AmbientLight(0xff7744, 0.45);
+    scene.add(ambientLight);
+
+    const hemiLight = new THREE.HemisphereLight(0xff6633, 0x3d2817, 0.45);
+    scene.add(hemiLight);
+    
+    const sun = new THREE.DirectionalLight(0xffaa44, 1.8);
+    sun.position.set(-400, 120, -300);
+    sun.castShadow = true;
+    sun.shadow.bias = -0.0005;
+    sun.shadow.mapSize.width = 4096;
+    sun.shadow.mapSize.height = 4096;
+    sun.shadow.camera.near = 0.5;
+    sun.shadow.camera.far = 1200;
+    const d = 500;
+    sun.shadow.camera.left = -d;
+    sun.shadow.camera.right = d;
+    sun.shadow.camera.top = d;
+    sun.shadow.camera.bottom = -d;
+    scene.add(sun);
+
+    // --- TERRAIN HEIGHT & NORMAL FUNCTIONS ---
+    function getTerrainHeight(x, z) {
+      const mountains = (Math.sin(x * 0.005) * Math.cos(z * 0.005)) * 90.0;
+      const ridges = Math.abs(Math.sin(x * 0.012 + z * 0.008)) * 35.0;
+      const hills = Math.sin(x * 0.035) * 6.0 + Math.cos(z * 0.035) * 6.0;
+      const micro = Math.sin(x * 0.15) * 0.7 + Math.cos(z * 0.15) * 0.7;
+
+      return mountains + ridges + hills + micro;
+    }
+
+    // Calculates ground normal vector at given coordinates using nearby samples
+    function getTerrainNormal(x, z) {
+      const eps = 0.2;
+      const hL = getTerrainHeight(x - eps, z);
+      const hR = getTerrainHeight(x + eps, z);
+      const hD = getTerrainHeight(x, z - eps);
+      const hU = getTerrainHeight(x, z + eps);
+
+      const normal = new THREE.Vector3(hL - hR, 2.0 * eps, hD - hU);
+      return normal.normalize();
+    }
+
+    function getForestDensity(x, z) {
+      return (Math.sin(x * 0.015) + Math.cos(z * 0.015) + Math.sin((x + z) * 0.008)) * 0.5;
+    }
+
+    // --- MASSIVE EXPANDED TERRAIN MESH ---
+    const terrainSize = 1000;
+    const terrainGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, 300, 300);
+    terrainGeo.rotateX(-Math.PI / 2);
+
+    const posAttr = terrainGeo.attributes.position;
+    const colors = [];
+    
+    const colorValley = new THREE.Color(0x382215);
+    const colorSoil = new THREE.Color(0x523924);
+    const colorGrass = new THREE.Color(0x315424);
+    const colorHighGrass = new THREE.Color(0x233e19);
+    const colorRockPeak = new THREE.Color(0x474643);
+
+    for (let i = 0; i < posAttr.count; i++) {
+      const x = posAttr.getX(i);
+      const z = posAttr.getZ(i);
+      const y = getTerrainHeight(x, z);
+      posAttr.setY(i, y);
+
+      const vertexColor = new THREE.Color();
+      if (y < -10) {
+        vertexColor.copy(colorValley).lerp(colorSoil, (y + 40) / 30);
+      } else if (y < 25) {
+        vertexColor.copy(colorSoil).lerp(colorGrass, (y + 10) / 35);
+      } else if (y < 65) {
+        vertexColor.copy(colorGrass).lerp(colorHighGrass, (y - 25) / 40);
+      } else {
+        vertexColor.copy(colorHighGrass).lerp(colorRockPeak, THREE.MathUtils.clamp((y - 65) / 45, 0, 1));
+      }
+
+      colors.push(vertexColor.r, vertexColor.g, vertexColor.b);
+    }
+    
+    terrainGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    terrainGeo.computeVertexNormals();
+
+    const ground = new THREE.Mesh(
+      terrainGeo,
+      new THREE.MeshStandardMaterial({ 
+        vertexColors: true, 
+        roughness: 0.9, 
+        metalness: 0.05,
+        flatShading: true 
+      })
+    );
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // --- HELPER FUNCTION ---
+    function rand(min, max) { return Math.random() * (max - min) + min; }
+
+    // --- CLOUDS GENERATION ---
+    const cloudsGroup = new THREE.Group();
+    const cloudMat = new THREE.MeshStandardMaterial({
+      color: 0xed9e74,
+      roughness: 1.0,
+      flatShading: true,
+      transparent: true,
+      opacity: 0.85
+    });
+
+    for (let c = 0; c < 70; c++) {
+      const cloud = new THREE.Group();
+      const puffCount = Math.floor(rand(5, 12));
+      
+      for (let p = 0; p < puffCount; p++) {
+        const radius = rand(10, 22);
+        const puffGeo = new THREE.DodecahedronGeometry(radius, 1);
+        const puff = new THREE.Mesh(puffGeo, cloudMat);
+        puff.position.set(
+          p * rand(8, 14),
+          rand(-3, 4),
+          rand(-6, 6)
+        );
+        puff.scale.set(1, rand(0.5, 0.8), 1);
+        puff.castShadow = true;
+        cloud.add(puff);
+      }
+      
+      cloud.position.set(rand(-600, 600), rand(110, 160), rand(-600, 600));
+      cloudsGroup.add(cloud);
+    }
+    scene.add(cloudsGroup);
+
+    // --- COLOR PALETTES FOR TREES & LEAVES ---
+    const leafColors = [
+      0x2e5a1c, 
+      0x4f772d, 
+      0xd97706, 
+      0xa13d14, 
+      0xc78a19  
+    ];
+
+    const rocks = [];
+    const trees = [];
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3d2511, roughness: 0.9 });
+
+    // --- TREES GENERATION ---
+    for (let i = 0; i < 1800; i++) {
+      const x = rand(-450, 450);
+      const z = rand(-450, 450);
+      
+      if (Math.hypot(x, z) < 12) continue;
+
+      const terrainY = getTerrainHeight(x, z);
+      const density = getForestDensity(x, z);
+
+      if (density > -0.15 && terrainY < 70) {
+        const treeGroup = new THREE.Group();
+        
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.5, 4, 8), trunkMat);
+        trunk.position.y = 2;
+        trunk.castShadow = true;
+        trunk.receiveShadow = true;
+        treeGroup.add(trunk);
+
+        const treeColor = leafColors[Math.floor(Math.random() * leafColors.length)];
+        const foliageMat = new THREE.MeshStandardMaterial({ color: treeColor, roughness: 0.7 });
+
+        for (let j = 0; j < 3; j++) {
+          const leaves = new THREE.Mesh(new THREE.ConeGeometry(2.2 - j * 0.4, 3.2, 8), foliageMat);
+          leaves.position.y = 3.5 + j * 1.5;
+          leaves.castShadow = true;
+          leaves.receiveShadow = true;
+          treeGroup.add(leaves);
+        }
+
+        treeGroup.position.set(x, terrainY, z);
+        scene.add(treeGroup);
+        trees.push({ x: x, z: z, radius: 0.6 });
+      }
+    }
+
+    // --- ROCKS GENERATION ---
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x5a5754, roughness: 0.8 });
+    for (let i = 0; i < 300; i++) {
+      const x = rand(-450, 450);
+      const z = rand(-450, 450);
+      
+      if (Math.hypot(x, z) < 10) continue;
+
+      const size = rand(1.0, 3.8);
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(size, 1), rockMat);
+      const terrainY = getTerrainHeight(x, z);
+
+      rock.position.set(x, terrainY + size / 2.5, z);
+      rock.rotation.set(rand(0, Math.PI), rand(0, Math.PI), 0);
+      rock.castShadow = true;
+      rock.receiveShadow = true;
+      scene.add(rock);
+      rocks.push({ mesh: rock, radius: size, x: x, z: z });
+    }
+
+    // --- GROUND LEAF PATCHES ---
+    const groundLeafGeo = new THREE.CircleGeometry(0.8, 6);
+    groundLeafGeo.rotateX(-Math.PI / 2);
+
+    for (let i = 0; i < 800; i++) {
+      const color = leafColors[Math.floor(Math.random() * leafColors.length)];
+      const patchMat = new THREE.MeshStandardMaterial({ color: color, roughness: 1.0, side: THREE.DoubleSide });
+      const patch = new THREE.Mesh(groundLeafGeo, patchMat);
+
+      const x = rand(-450, 450);
+      const z = rand(-450, 450);
+      const y = getTerrainHeight(x, z) + 0.05;
+
+      patch.position.set(x, y, z);
+      patch.rotation.y = rand(0, Math.PI * 2);
+      patch.scale.set(rand(0.6, 1.8), 1, rand(0.6, 1.8));
+      patch.receiveShadow = true;
+      scene.add(patch);
+    }
+
+    // --- FALLING LEAVES PARTICLES ---
+    const leafParticleCount = 250;
+    const leafData = [];
+    const leafInstancedMesh = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(0.25, 0.4),
+      new THREE.MeshStandardMaterial({ color: 0xd97706, side: THREE.DoubleSide, roughness: 0.8 }),
+      leafParticleCount
+    );
+    leafInstancedMesh.castShadow = true;
+
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < leafParticleCount; i++) {
+      const item = {
+        x: rand(-200, 200),
+        y: rand(5, 30),
+        z: rand(-200, 200),
+        rotX: rand(0, Math.PI),
+        rotY: rand(0, Math.PI),
+        rotZ: rand(0, Math.PI),
+        speedY: rand(1.2, 2.5),
+        swaySpeed: rand(1.5, 3.5),
+        swayOffset: rand(0, Math.PI * 2)
+      };
+      leafData.push(item);
+    }
+    scene.add(leafInstancedMesh);
+
+    // --- ANIMATION MANAGER ---
+    let foxMesh = null;
+    let mixer = null;
+    const actions = {};
+    let activeAction = null;
+
+    function fadeToAction(name, duration = 0.15, timeScale = 1.0) {
+      const previousAction = activeAction;
+      activeAction = actions[name];
+
+      if (!activeAction) return;
+
+      if (previousAction !== activeAction) {
+        if (previousAction) {
+          previousAction.fadeOut(duration);
+        }
+
+        activeAction
+          .reset()
+          .setEffectiveTimeScale(timeScale)
+          .setEffectiveWeight(1)
+          .fadeIn(duration)
+          .play();
+      } else {
+        activeAction.setEffectiveTimeScale(timeScale);
+      }
+    }
+
+    // --- LOAD FOX MODEL ---
+    const loader = new THREE.GLTFLoader();
+    
+    loader.load('foxlisa.glb', (gltf) => {
+      foxMesh = gltf.scene;
+      
+      foxMesh.traverse((child) => {
+        if (child.isMesh) {
+          child.castShadow = true;
+          child.receiveShadow = true;
+        }
+      });
+
+      foxMesh.scale.set(0.35, 0.35, 0.35); 
+      foxMesh.position.y = getTerrainHeight(0, 0) + modelYOffset;
+      scene.add(foxMesh);
+
+      if (gltf.animations && gltf.animations.length > 0) {
+        mixer = new THREE.AnimationMixer(foxMesh);
+
+        gltf.animations.forEach((clip) => {
+          const actionName = clip.name.toLowerCase();
+          actions[actionName] = mixer.clipAction(clip);
+        });
+
+        const findClip = (name) => gltf.animations.find(c => c.name.toLowerCase().includes(name));
+        
+        if (!actions['idle'] && findClip('idle')) actions['idle'] = mixer.clipAction(findClip('idle'));
+        if (!actions['walk'] && findClip('walk')) actions['walk'] = mixer.clipAction(findClip('walk'));
+        if (!actions['hit'] && findClip('hit')) actions['hit'] = mixer.clipAction(findClip('hit'));
+
+        if (!actions['idle']) actions['idle'] = mixer.clipAction(gltf.animations[0]);
+        if (!actions['walk']) actions['walk'] = actions['idle'];
+        if (!actions['hit']) actions['hit'] = actions['walk'];
+
+        fadeToAction('idle', 0);
+      }
+
+      document.getElementById('loading').textContent = 'Model Loaded!';
+    }, 
+    (xhr) => {
+      const percent = Math.round((xhr.loaded / (xhr.total || 1)) * 100);
+      document.getElementById('loading').textContent = `Loading model: ${percent}%`;
+    },
+    (error) => {
+      console.error('Failed to load foxlisa.glb:', error);
+      document.getElementById('loading').textContent = 'Error loading model (Check console)';
+    });
+
+    // --- CONTROLS & CAMERA ---
+    let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false, isRunning = false;
+    let cameraYaw = 0, cameraPitch = 0.25;
+    let currentFacingYaw = 0;
+    let velocity = new THREE.Vector3();
+    let canJump = false;
+    let jumpCooldownTimer = 0;
+    const JUMP_COOLDOWN_DELAY = 1.7;
+    let isLocked = false;
+    let footstepTimer = 0;
+
+    const instructions = document.getElementById('instructions');
+    instructions.addEventListener('click', () => {
+      document.body.requestPointerLock();
+      
+      if (listener.context.state === 'suspended') {
+        listener.context.resume();
+      }
+
+      if (bgStream.paused) {
+        bgStream.play().catch(e => console.error("Audio stream playback failed:", e));
+      }
+    });
+
+    document.addEventListener('pointerlockchange', () => {
+      isLocked = (document.pointerLockElement === document.body);
+      instructions.style.display = isLocked ? 'none' : 'flex';
+      
+      if (!isLocked && !bgStream.paused) {
+        bgStream.pause();
+      }
+    });
+
+    document.addEventListener('mousemove', (e) => {
+      if (!isLocked) return;
+      cameraYaw -= e.movementX * 0.003;
+      cameraPitch = Math.max(0.05, Math.min(Math.PI / 2.5, cameraPitch + e.movementY * 0.003));
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyW') moveForward = true;
+      if (e.code === 'KeyS') moveBackward = true;
+      if (e.code === 'KeyA') moveLeft = true;
+      if (e.code === 'KeyD') moveRight = true;
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') isRunning = true;
+      
+      if (e.code === 'Space' && canJump && jumpCooldownTimer <= 0) { 
+        velocity.y += 20; 
+        canJump = false; 
+        jumpCooldownTimer = JUMP_COOLDOWN_DELAY;
+      }
+    });
+
+    document.addEventListener('keyup', (e) => {
+      if (e.code === 'KeyW') moveForward = false;
+      if (e.code === 'KeyS') moveBackward = false;
+      if (e.code === 'KeyA') moveLeft = false;
+      if (e.code === 'KeyD') moveRight = false;
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') isRunning = false;
+    });
+
+    // --- GAME LOOP ---
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const delta = clock.getDelta();
+      const elapsedTime = clock.getElapsedTime();
+
+      // Cloud movement
+      cloudsGroup.children.forEach(cloud => {
+        cloud.position.x += delta * 2.0;
+        if (cloud.position.x > 600) cloud.position.x = -600;
+      });
+
+      // Falling leaf particles update
+      for (let i = 0; i < leafParticleCount; i++) {
+        const leaf = leafData[i];
+        leaf.y -= leaf.speedY * delta;
+        leaf.x += Math.sin(elapsedTime * leaf.swaySpeed + leaf.swayOffset) * 0.4 * delta;
+        leaf.rotX += delta * 2;
+        leaf.rotY += delta * 1.5;
+
+        const floorY = getTerrainHeight(leaf.x, leaf.z);
+        if (leaf.y <= floorY) {
+          leaf.y = floorY + rand(15, 30);
+          if (foxMesh) {
+            leaf.x = foxMesh.position.x + rand(-60, 60);
+            leaf.z = foxMesh.position.z + rand(-60, 60);
+          }
+        }
+
+        dummy.position.set(leaf.x, leaf.y, leaf.z);
+        dummy.rotation.set(leaf.rotX, leaf.rotY, leaf.rotZ);
+        dummy.updateMatrix();
+        leafInstancedMesh.setMatrixAt(i, dummy.matrix);
+      }
+      leafInstancedMesh.instanceMatrix.needsUpdate = true;
+
+      if (mixer) mixer.update(delta);
+
+      if (isLocked && foxMesh) {
+        if (jumpCooldownTimer > 0) {
+          jumpCooldownTimer -= delta;
+        }
+
+        velocity.x -= velocity.x * 10.0 * delta;
+        velocity.z -= velocity.z * 10.0 * delta;
+        velocity.y -= 30.0 * delta;
+
+        const moveDir = new THREE.Vector3();
+        if (moveForward) moveDir.z += 1;
+        if (moveBackward) moveDir.z -= 1;
+        if (moveLeft) moveDir.x += 1;
+        if (moveRight) moveDir.x -= 1;
+
+        const isMoving = moveDir.lengthSq() > 0;
+
+        if (isMoving) {
+          moveDir.normalize();
+          const moveAngle = Math.atan2(moveDir.x, moveDir.z) + cameraYaw;
+
+          const moveSpeed = isRunning ? 120.0 : 50.0;
+          velocity.x += Math.sin(moveAngle) * moveSpeed * delta;
+          velocity.z += Math.cos(moveAngle) * moveSpeed * delta;
+
+          let diff = moveAngle - currentFacingYaw;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          currentFacingYaw += diff * 12.0 * delta;
+
+          if (isRunning) {
+            fadeToAction('hit', 0.1, 5);
+          } else {
+            fadeToAction('walk', 0.1, 3.0);
+          }
+
+          if (canJump) {
+            footstepTimer += delta;
+            const stepInterval = isRunning ? 0.22 : 0.38;
+            if (footstepTimer >= stepInterval) {
+              playFootstepSound(isRunning);
+              footstepTimer = 0;
+            }
+          }
+        } else {
+          fadeToAction('idle', 0.15, 1.0);
+          footstepTimer = 0;
+        }
+
+        if (!canJump && activeAction) {
+          activeAction.time = 0.2;
+          activeAction.setEffectiveTimeScale(0);
+        }
+
+        foxMesh.position.x += velocity.x * delta;
+        foxMesh.position.z += velocity.z * delta;
+        foxMesh.position.y += velocity.y * delta;
+
+        // Ground Elevation Collision & Slope Alignment
+        const currentTerrainY = getTerrainHeight(foxMesh.position.x, foxMesh.position.z) + modelYOffset;
+        if (foxMesh.position.y < currentTerrainY) {
+          velocity.y = 0;
+          foxMesh.position.y = currentTerrainY;
+          canJump = true;
+        }
+
+        // --- SLOPE TILT CALCULATIONS ---
+        const groundNormal = getTerrainNormal(foxMesh.position.x, foxMesh.position.z);
+        
+        // Horizontal direction vector fox is currently facing
+        const forwardDir = new THREE.Vector3(Math.sin(currentFacingYaw), 0, Math.cos(currentFacingYaw)).normalize();
+        const rightDir = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), forwardDir).normalize();
+
+        // Calculate pitch (forward inclination) and roll (sideways tilt) relative to surface normal
+        const pitchAngle = forwardDir.dot(groundNormal);
+        const rollAngle = 0;
+
+        // Smoothly combine base horizontal Y-yaw with ground inclination angles via Quaternions
+        const targetQuaternion = new THREE.Quaternion();
+        const yawQuaternion = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), currentFacingYaw);
+        
+        // Tilt forward/backward based on slope steepness
+        const slopeQuaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitchAngle * 1.1, 0, rollAngle * 1.1, 'YXZ'));
+        targetQuaternion.multiplyQuaternions(yawQuaternion, slopeQuaternion);
+
+        // Smoothly interpolate (slerp) rotation tilt
+        foxMesh.quaternion.slerp(targetQuaternion, 10.0 * delta);
+
+        // Tree Collision
+        trees.forEach(tree => {
+          const dx = foxMesh.position.x - tree.x;
+          const dz = foxMesh.position.z - tree.z;
+          const dist = Math.hypot(dx, dz);
+          const minDist = tree.radius + 0.3;
+
+          if (dist < minDist) {
+            const angle = Math.atan2(dz, dx);
+            foxMesh.position.x = tree.x + Math.cos(angle) * minDist;
+            foxMesh.position.z = tree.z + Math.sin(angle) * minDist;
+          }
+        });
+
+        // Rock Collision
+        rocks.forEach(rock => {
+          const dx = foxMesh.position.x - rock.x;
+          const dz = foxMesh.position.z - rock.z;
+          const dist = Math.hypot(dx, dz);
+          const minDist = rock.radius + 0.3;
+
+          if (dist < minDist) {
+            const angle = Math.atan2(dz, dx);
+            foxMesh.position.x = rock.x + Math.cos(angle) * minDist;
+            foxMesh.position.z = rock.z + Math.sin(angle) * minDist;
+          }
+        });
+      }
+
+      // Camera Follow Logic
+      if (foxMesh) {
+        const cameraDistance = 6.0;
+        const targetY = foxMesh.position.y + 0.6;
+        camera.position.set(
+          foxMesh.position.x - Math.sin(cameraYaw) * Math.cos(cameraPitch) * cameraDistance,
+          targetY + Math.sin(cameraPitch) * cameraDistance,
+          foxMesh.position.z - Math.cos(cameraYaw) * Math.cos(cameraPitch) * cameraDistance
+        );
+        camera.lookAt(foxMesh.position.x, targetY, foxMesh.position.z);
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+  </script>
+</body>
+</html>

@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3D First-Person Forest</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      font-family: Arial, sans-serif;
+      user-select: none;
+    }
+    #crosshair {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 10px;
+      height: 10px;
+      margin-top: -5px;
+      margin-left: -5px;
+      border-radius: 50%;
+      background-color: rgba(255, 255, 255, 0.7);
+      pointer-events: none;
+    }
+    #instructions {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0, 0, 0, 0.7);
+      color: white;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      z-index: 10;
+    }
+    #instructions h1 {
+      margin-bottom: 10px;
+    }
+  </style>
+  <!-- Three.js Library -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+  <div id="crosshair"></div>
+  <div id="instructions">
+    <h1>Click to Play</h1>
+    <p><strong>WASD</strong>: Walk | <strong>Space</strong>: Jump | <strong>Mouse</strong>: Look around</p>
+  </div>
+
+  <script>
+    // --- SCENE SETUP ---
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xa0c4ff);
+    scene.fog = new THREE.FogExp2(0xa0c4ff, 0.015);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    camera.position.y = 1.8;
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    // --- LIGHTING ---
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+    scene.add(ambientLight);
+
+    const sun = new THREE.DirectionalLight(0xfffaed, 0.8);
+    sun.position.set(50, 100, 50);
+    sun.castShadow = true;
+    sun.shadow.mapSize.width = 2048;
+    sun.shadow.mapSize.height = 2048;
+    sun.shadow.camera.near = 0.5;
+    sun.shadow.camera.far = 200;
+    const d = 100;
+    sun.shadow.camera.left = -d;
+    sun.shadow.camera.right = d;
+    sun.shadow.camera.top = d;
+    sun.shadow.camera.bottom = -d;
+    scene.add(sun);
+
+    // --- TERRAIN ---
+    const groundGeo = new THREE.PlaneGeometry(300, 300);
+    const groundMat = new THREE.MeshStandardMaterial({ color: 0x3b5d27, roughness: 0.9 });
+    const ground = new THREE.Mesh(groundGeo, groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // --- ENVIRONMENT GENERATION ---
+    const trees = [];
+    const rocks = [];
+
+    function rand(min, max) { return Math.random() * (max - min) + min; }
+
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a2e10, roughness: 0.9 });
+    const leavesMat = new THREE.MeshStandardMaterial({ color: 0x2e5a1c, roughness: 0.6 });
+
+    for (let i = 0; i < 150; i++) {
+      const tree = new THREE.Group();
+      
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.5, 4, 8), trunkMat);
+      trunk.position.y = 2;
+      trunk.castShadow = true;
+      trunk.receiveShadow = true;
+      tree.add(trunk);
+
+      for (let j = 0; j < 3; j++) {
+        const leaves = new THREE.Mesh(new THREE.ConeGeometry(2 - j * 0.4, 3, 8), leavesMat);
+        leaves.position.y = 3.5 + j * 1.5;
+        leaves.castShadow = true;
+        tree.add(leaves);
+      }
+
+      const x = rand(-130, 130);
+      const z = rand(-130, 130);
+      if (Math.hypot(x, z) > 10) {
+        tree.position.set(x, 0, z);
+        scene.add(tree);
+        trees.push(tree);
+      }
+    }
+
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x6e7072, roughness: 0.8 });
+    for (let i = 0; i < 60; i++) {
+      const size = rand(0.8, 2.5);
+      const rockGeo = new THREE.DodecahedronGeometry(size, 1);
+      const rock = new THREE.Mesh(rockGeo, rockMat);
+      
+      const x = rand(-130, 130);
+      const z = rand(-130, 130);
+      if (Math.hypot(x, z) > 8) {
+        rock.position.set(x, size / 2, z);
+        rock.rotation.set(rand(0, Math.PI), rand(0, Math.PI), 0);
+        rock.castShadow = true;
+        rock.receiveShadow = true;
+        scene.add(rock);
+        rocks.push({ mesh: rock, radius: size });
+      }
+    }
+
+    const mountainMat = new THREE.MeshStandardMaterial({ color: 0x485238, roughness: 1.0 });
+    for (let i = 0; i < 24; i++) {
+      const angle = (i / 24) * Math.PI * 2;
+      const dist = rand(140, 160);
+      const height = rand(40, 70);
+      const radius = rand(30, 50);
+
+      const mountain = new THREE.Mesh(new THREE.ConeGeometry(radius, height, 7), mountainMat);
+      mountain.position.set(Math.cos(angle) * dist, height / 2, Math.sin(angle) * dist);
+      scene.add(mountain);
+    }
+
+    // --- CONTROLS & PHYSICS VARIABLES ---
+    let moveForward = false;
+    let moveBackward = false;
+    let moveLeft = false;
+    let moveRight = false;
+    let canJump = false;
+
+    const velocity = new THREE.Vector3();
+    const direction = new THREE.Vector3();
+
+    const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+    let isLocked = false;
+
+    const instructions = document.getElementById('instructions');
+
+    instructions.addEventListener('click', () => {
+      document.body.requestPointerLock();
+    });
+
+    document.addEventListener('pointerlockchange', () => {
+      if (document.pointerLockElement === document.body) {
+        isLocked = true;
+        instructions.style.display = 'none';
+      } else {
+        isLocked = false;
+        instructions.style.display = 'flex';
+      }
+    });
+
+    document.addEventListener('mousemove', (event) => {
+      if (!isLocked) return;
+
+      const movementX = event.movementX || 0;
+      const movementY = event.movementY || 0;
+
+      euler.y -= movementX * 0.002;
+      euler.x -= movementY * 0.002;
+
+      euler.x = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, euler.x));
+
+      camera.quaternion.setFromEuler(euler);
+    });
+
+    const onKeyDown = (event) => {
+      switch (event.code) {
+        case 'KeyW': moveForward = true; break;
+        case 'KeyS': moveBackward = true; break;
+        case 'KeyA': moveLeft = true; break;
+        case 'KeyD': moveRight = true; break;
+        case 'Space':
+          if (canJump) velocity.y += 12;
+          canJump = false;
+          break;
+      }
+    };
+
+    const onKeyUp = (event) => {
+      switch (event.code) {
+        case 'KeyW': moveForward = false; break;
+        case 'KeyS': moveBackward = false; break;
+        case 'KeyA': moveLeft = false; break;
+        case 'KeyD': moveRight = false; break;
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keyup', onKeyUp);
+
+    // --- GAME LOOP ---
+    let prevTime = performance.now();
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const time = performance.now();
+      const delta = (time - prevTime) / 1000;
+
+      if (isLocked) {
+        velocity.x -= velocity.x * 10.0 * delta;
+        velocity.z -= velocity.z * 10.0 * delta;
+        velocity.y -= 30.0 * delta;
+
+        // FIX: Invert Z calculation so W moves forward (-Z) and S moves backward (+Z)
+        direction.z = Number(moveBackward) - Number(moveForward);
+        direction.x = Number(moveRight) - Number(moveLeft);
+        direction.normalize();
+
+        if (moveForward || moveBackward) velocity.z -= direction.z * 60.0 * delta;
+        if (moveLeft || moveRight) velocity.x -= direction.x * 60.0 * delta;
+
+        const camYaw = new THREE.Euler(0, euler.y, 0, 'YXZ');
+        const moveVec = new THREE.Vector3(-velocity.x * delta, 0, -velocity.z * delta);
+        moveVec.applyEuler(camYaw);
+
+        camera.position.add(moveVec);
+        camera.position.y += velocity.y * delta;
+
+        if (camera.position.y < 1.8) {
+          velocity.y = 0;
+          camera.position.y = 1.8;
+          canJump = true;
+        }
+
+        rocks.forEach(rock => {
+          const dx = camera.position.x - rock.mesh.position.x;
+          const dz = camera.position.z - rock.mesh.position.z;
+          const dist = Math.hypot(dx, dz);
+          const minDist = rock.radius + 0.5;
+
+          if (dist < minDist) {
+            const angle = Math.atan2(dz, dx);
+            camera.position.x = rock.mesh.position.x + Math.cos(angle) * minDist;
+            camera.position.z = rock.mesh.position.z + Math.sin(angle) * minDist;
+          }
+        });
+      }
+
+      prevTime = time;
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+  </script>
+</body>
+</html>

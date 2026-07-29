@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3D Third-Person Forest - Fox Character</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      font-family: Arial, sans-serif;
+      user-select: none;
+    }
+    #instructions {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0, 0, 0, 0.7);
+      color: white;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      z-index: 10;
+    }
+    #instructions h1 {
+      margin-bottom: 10px;
+    }
+  </style>
+  <!-- Three.js Library -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+  <div id="instructions">
+    <h1>Click to Play</h1>
+    <p><strong>WASD</strong>: Move Fox | <strong>Space</strong>: Jump | <strong>Mouse</strong>: Orbit Camera</p>
+  </div>
+
+  <script>
+    // --- SCENE SETUP ---
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xa0c4ff);
+    scene.fog = new THREE.FogExp2(0xa0c4ff, 0.015);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    // --- LIGHTING ---
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+    scene.add(ambientLight);
+
+    const sun = new THREE.DirectionalLight(0xfffaed, 0.9);
+    sun.position.set(50, 100, 50);
+    sun.castShadow = true;
+    sun.shadow.mapSize.width = 2048;
+    sun.shadow.mapSize.height = 2048;
+    sun.shadow.camera.near = 0.5;
+    sun.shadow.camera.far = 200;
+    const d = 100;
+    sun.shadow.camera.left = -d;
+    sun.shadow.camera.right = d;
+    sun.shadow.camera.top = d;
+    sun.shadow.camera.bottom = -d;
+    scene.add(sun);
+
+    // --- TERRAIN ---
+    const groundGeo = new THREE.PlaneGeometry(300, 300);
+    const groundMat = new THREE.MeshStandardMaterial({ color: 0x3b5d27, roughness: 0.9 });
+    const ground = new THREE.Mesh(groundGeo, groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // --- FOX CHARACTER CREATION ---
+    function createFox() {
+      const foxGroup = new THREE.Group();
+
+      const orangeMat = new THREE.MeshStandardMaterial({ color: 0xd95d24, roughness: 0.6 });
+      const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf0f0f0, roughness: 0.6 });
+      const blackMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.4 });
+
+      // Body
+      const bodyGeo = new THREE.BoxGeometry(0.7, 0.7, 1.4);
+      const body = new THREE.Mesh(bodyGeo, orangeMat);
+      body.position.y = 0.8;
+      body.castShadow = true;
+      foxGroup.add(body);
+
+      // Chest (White)
+      const chestGeo = new THREE.BoxGeometry(0.68, 0.5, 0.5);
+      const chest = new THREE.Mesh(chestGeo, whiteMat);
+      chest.position.set(0, 0.75, 0.4);
+      foxGroup.add(chest);
+
+      // Head
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, 1.25, 0.7);
+
+      const headGeo = new THREE.BoxGeometry(0.6, 0.5, 0.5);
+      const head = new THREE.Mesh(headGeo, orangeMat);
+      head.castShadow = true;
+      headGroup.add(head);
+
+      // Snout
+      const snoutGeo = new THREE.ConeGeometry(0.2, 0.4, 4);
+      const snout = new THREE.Mesh(snoutGeo, orangeMat);
+      snout.rotation.x = Math.PI / 2;
+      snout.position.set(0, -0.05, 0.4);
+      headGroup.add(snout);
+
+      // Nose
+      const noseGeo = new THREE.SphereGeometry(0.06, 8, 8);
+      const nose = new THREE.Mesh(noseGeo, blackMat);
+      nose.position.set(0, -0.05, 0.6);
+      headGroup.add(nose);
+
+      // Ears
+      const earGeo = new THREE.ConeGeometry(0.12, 0.3, 4);
+      
+      const earLeft = new THREE.Mesh(earGeo, orangeMat);
+      earLeft.position.set(-0.2, 0.35, 0);
+      headGroup.add(earLeft);
+
+      const earRight = new THREE.Mesh(earGeo, orangeMat);
+      earRight.position.set(0.2, 0.35, 0);
+      headGroup.add(earRight);
+
+      // Ear Tips
+      const earTipGeo = new THREE.ConeGeometry(0.08, 0.15, 4);
+      const earTipL = new THREE.Mesh(earTipGeo, blackMat);
+      earTipL.position.set(-0.2, 0.42, 0);
+      headGroup.add(earTipL);
+
+      const earTipR = new THREE.Mesh(earTipGeo, blackMat);
+      earTipR.position.set(0.2, 0.42, 0);
+      headGroup.add(earTipR);
+
+      foxGroup.add(headGroup);
+
+      // Legs
+      const legGeo = new THREE.CylinderGeometry(0.08, 0.06, 0.6);
+      const legPositions = [
+        [-0.25, 0.3, 0.4],  // Front Left
+        [ 0.25, 0.3, 0.4],  // Front Right
+        [-0.25, 0.3, -0.4], // Back Left
+        [ 0.25, 0.3, -0.4]  // Back Right
+      ];
+
+      const legs = [];
+      legPositions.forEach(pos => {
+        const leg = new THREE.Mesh(legGeo, orangeMat);
+        leg.position.set(...pos);
+        leg.castShadow = true;
+        foxGroup.add(leg);
+        legs.push(leg);
+      });
+
+      // Paws
+      const pawGeo = new THREE.BoxGeometry(0.14, 0.1, 0.18);
+      legPositions.forEach(pos => {
+        const paw = new THREE.Mesh(pawGeo, blackMat);
+        paw.position.set(pos[0], 0.05, pos[2] + 0.02);
+        foxGroup.add(paw);
+      });
+
+      // Tail
+      const tailGroup = new THREE.Group();
+      tailGroup.position.set(0, 0.9, -0.7);
+
+      const tailGeo = new THREE.ConeGeometry(0.25, 0.9, 8);
+      const tail = new THREE.Mesh(tailGeo, orangeMat);
+      tail.rotation.x = -Math.PI / 3;
+      tail.castShadow = true;
+      tailGroup.add(tail);
+
+      const tailTip = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.4, 8), whiteMat);
+      tailTip.position.set(0, -0.28, -0.16);
+      tailTip.rotation.x = -Math.PI / 3;
+      tailGroup.add(tailTip);
+
+      foxGroup.add(tailGroup);
+
+      return { mesh: foxGroup, legs: legs, tail: tailGroup };
+    }
+
+    const fox = createFox();
+    scene.add(fox.mesh);
+
+    // --- ENVIRONMENT GENERATION ---
+    const rocks = [];
+    function rand(min, max) { return Math.random() * (max - min) + min; }
+
+    // Trees
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a2e10, roughness: 0.9 });
+    const leavesMat = new THREE.MeshStandardMaterial({ color: 0x2e5a1c, roughness: 0.6 });
+
+    for (let i = 0; i < 150; i++) {
+      const tree = new THREE.Group();
+      
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.5, 4, 8), trunkMat);
+      trunk.position.y = 2;
+      trunk.castShadow = true;
+      trunk.receiveShadow = true;
+      tree.add(trunk);
+
+      for (let j = 0; j < 3; j++) {
+        const leaves = new THREE.Mesh(new THREE.ConeGeometry(2 - j * 0.4, 3, 8), leavesMat);
+        leaves.position.y = 3.5 + j * 1.5;
+        leaves.castShadow = true;
+        tree.add(leaves);
+      }
+
+      const x = rand(-130, 130);
+      const z = rand(-130, 130);
+      if (Math.hypot(x, z) > 10) {
+        tree.position.set(x, 0, z);
+        scene.add(tree);
+      }
+    }
+
+    // Rocks
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x6e7072, roughness: 0.8 });
+    for (let i = 0; i < 60; i++) {
+      const size = rand(0.8, 2.5);
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(size, 1), rockMat);
+      
+      const x = rand(-130, 130);
+      const z = rand(-130, 130);
+      if (Math.hypot(x, z) > 8) {
+        rock.position.set(x, size / 2, z);
+        rock.rotation.set(rand(0, Math.PI), rand(0, Math.PI), 0);
+        rock.castShadow = true;
+        rock.receiveShadow = true;
+        scene.add(rock);
+        rocks.push({ mesh: rock, radius: size });
+      }
+    }
+
+    // Mountains
+    const mountainMat = new THREE.MeshStandardMaterial({ color: 0x485238, roughness: 1.0 });
+    for (let i = 0; i < 24; i++) {
+      const angle = (i / 24) * Math.PI * 2;
+      const dist = rand(140, 160);
+      const height = rand(40, 70);
+      const radius = rand(30, 50);
+
+      const mountain = new THREE.Mesh(new THREE.ConeGeometry(radius, height, 7), mountainMat);
+      mountain.position.set(Math.cos(angle) * dist, height / 2, Math.sin(angle) * dist);
+      scene.add(mountain);
+    }
+
+    // --- CONTROLS & CAMERA VARIABLES ---
+    let moveForward = false;
+    let moveBackward = false;
+    let moveLeft = false;
+    let moveRight = false;
+    let canJump = false;
+
+    const velocity = new THREE.Vector3();
+    let cameraYaw = 0;
+    let cameraPitch = 0.3; // Default tilt down slightly
+
+    let isLocked = false;
+    const instructions = document.getElementById('instructions');
+
+    instructions.addEventListener('click', () => {
+      document.body.requestPointerLock();
+    });
+
+    document.addEventListener('pointerlockchange', () => {
+      if (document.pointerLockElement === document.body) {
+        isLocked = true;
+        instructions.style.display = 'none';
+      } else {
+        isLocked = false;
+        instructions.style.display = 'flex';
+      }
+    });
+
+    document.addEventListener('mousemove', (event) => {
+      if (!isLocked) return;
+
+      const movementX = event.movementX || 0;
+      const movementY = event.movementY || 0;
+
+      cameraYaw -= movementX * 0.003;
+      cameraPitch += movementY * 0.003;
+
+      // Clamp vertical camera pitch so it doesn't flip
+      cameraPitch = Math.max(0.05, Math.min(Math.PI / 2.5, cameraPitch));
+    });
+
+    const onKeyDown = (event) => {
+      switch (event.code) {
+        case 'KeyW': moveForward = true; break;
+        case 'KeyS': moveBackward = true; break;
+        case 'KeyA': moveLeft = true; break;
+        case 'KeyD': moveRight = true; break;
+        case 'Space':
+          if (canJump) velocity.y += 12;
+          canJump = false;
+          break;
+      }
+    };
+
+    const onKeyUp = (event) => {
+      switch (event.code) {
+        case 'KeyW': moveForward = false; break;
+        case 'KeyS': moveBackward = false; break;
+        case 'KeyA': moveLeft = false; break;
+        case 'KeyD': moveRight = false; break;
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keyup', onKeyUp);
+
+    // --- GAME LOOP ---
+    let prevTime = performance.now();
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const time = performance.now();
+      const delta = (time - prevTime) / 1000;
+
+      if (isLocked) {
+        // Apply friction & gravity
+        velocity.x -= velocity.x * 10.0 * delta;
+        velocity.z -= velocity.z * 10.0 * delta;
+        velocity.y -= 30.0 * delta;
+
+        // Calculate input movement direction relative to current camera yaw
+        const moveDir = new THREE.Vector3();
+        if (moveForward) moveDir.z += 1;
+        if (moveBackward) moveDir.z -= 1;
+        if (moveLeft) moveDir.x += 1;
+        if (moveRight) moveDir.x -= 1;
+
+        const isMoving = moveDir.lengthSq() > 0;
+
+        if (isMoving) {
+          moveDir.normalize();
+
+          // Calculate world movement angle based on camera orientation
+          const moveAngle = Math.atan2(-moveDir.x, moveDir.z) + cameraYaw;
+
+          const speed = 70.0;
+          velocity.x += Math.sin(moveAngle) * speed * delta;
+          velocity.z += Math.cos(moveAngle) * speed * delta;
+
+          // Smoothly rotate the fox model towards movement direction
+          const targetRotation = moveAngle;
+          let diff = targetRotation - fox.mesh.rotation.y;
+
+          // Normalize turn angle
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+
+          fox.mesh.rotation.y += diff * 12.0 * delta;
+
+          // Simple leg swing animation when running
+          const swing = Math.sin(time * 0.018) * 0.5;
+          fox.legs[0].rotation.x = swing;
+          fox.legs[1].rotation.x = -swing;
+          fox.legs[2].rotation.x = -swing;
+          fox.legs[3].rotation.x = swing;
+          fox.tail.rotation.z = Math.sin(time * 0.01) * 0.15;
+        } else {
+          // Reset leg pose when idle
+          fox.legs.forEach(leg => leg.rotation.x = 0);
+        }
+
+        // Move fox position
+        fox.mesh.position.x += velocity.x * delta;
+        fox.mesh.position.z += velocity.z * delta;
+        fox.mesh.position.y += velocity.y * delta;
+
+        // Ground Collision
+        if (fox.mesh.position.y < 0) {
+          velocity.y = 0;
+          fox.mesh.position.y = 0;
+          canJump = true;
+        }
+
+        // Rock Collision
+        rocks.forEach(rock => {
+          const dx = fox.mesh.position.x - rock.mesh.position.x;
+          const dz = fox.mesh.position.z - rock.mesh.position.z;
+          const dist = Math.hypot(dx, dz);
+          const minDist = rock.radius + 0.6;
+
+          if (dist < minDist) {
+            const angle = Math.atan2(dz, dx);
+            fox.mesh.position.x = rock.mesh.position.x + Math.cos(angle) * minDist;
+            fox.mesh.position.z = rock.mesh.position.z + Math.sin(angle) * minDist;
+          }
+        });
+      }
+
+      // --- THIRD-PERSON CAMERA POSITIONING ---
+      const cameraDistance = 6.0;
+      const targetY = fox.mesh.position.y + 1.2;
+
+      // Calculate camera placement using spherical coordinates
+      const camX = fox.mesh.position.x - Math.sin(cameraYaw) * Math.cos(cameraPitch) * cameraDistance;
+      const camY = targetY + Math.sin(cameraPitch) * cameraDistance;
+      const camZ = fox.mesh.position.z - Math.cos(cameraYaw) * Math.cos(cameraPitch) * cameraDistance;
+
+      camera.position.set(camX, camY, camZ);
+      camera.lookAt(fox.mesh.position.x, targetY, fox.mesh.position.z);
+
+      prevTime = time;
+      renderer.render(scene, camera);
+    }
+
+    // --- WINDOW RESIZE ---
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+  </script>
+</body>
+</html>
