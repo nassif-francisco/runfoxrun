@@ -35,12 +35,14 @@
   <!-- Three.js and GLTFLoader -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/utils/SkeletonUtils.js"></script>
 </head>
 <body>
 
   <div id="instructions">
     <h1>Click to Play</h1>
     <p><strong>WASD</strong>: Walk | <strong>Shift + WASD</strong>: Fast Run | <strong>Space</strong>: Jump</p>
+    <p><strong>F Key</strong>: Toggle Auto-Follow Pack</p>
     <div id="loading">Loading model...</div>
   </div>
 
@@ -65,6 +67,7 @@
 
     const clock = new THREE.Clock();
     const modelYOffset = 1.2;
+    const FOX_COLLISION_RADIUS = 0.65; // Physical collision radius for solid body checks
 
     // --- AUDIO SETUP ---
     const listener = new THREE.AudioListener();
@@ -144,7 +147,7 @@
       return (Math.sin(x * 0.015) + Math.cos(z * 0.015) + Math.sin((x + z) * 0.008)) * 0.5;
     }
 
-    // --- MASSIVE EXPANDED TERRAIN MESH ---
+    // --- TERRAIN MESH ---
     const terrainSize = 1000;
     const terrainGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, 300, 300);
     terrainGeo.rotateX(-Math.PI / 2);
@@ -196,6 +199,31 @@
     // --- HELPER FUNCTION ---
     function rand(min, max) { return Math.random() * (max - min) + min; }
 
+    // --- TRAJECTORY PATH TO MAP BORDER ---
+    const pathWaypoints = [];
+    const borderTargetAngle = rand(-Math.PI, Math.PI);
+    const borderRadius = 460; 
+    const targetX = Math.cos(borderTargetAngle) * borderRadius;
+    const targetZ = Math.sin(borderTargetAngle) * borderRadius;
+
+    const startX = 0;
+    const startZ = 20;
+
+    const segmentCount = 20;
+    const midCurveOffset = rand(-120, 120);
+    const midX = (startX + targetX) * 0.5 + Math.cos(borderTargetAngle + Math.PI / 2) * midCurveOffset;
+    const midZ = (startZ + targetZ) * 0.5 + Math.sin(borderTargetAngle + Math.PI / 2) * midCurveOffset;
+
+    for (let i = 0; i <= segmentCount; i++) {
+      const t = i / segmentCount;
+      const x = (1 - t) * (1 - t) * startX + 2 * (1 - t) * t * midX + t * t * targetX;
+      const z = (1 - t) * (1 - t) * startZ + 2 * (1 - t) * t * midZ + t * t * targetZ;
+      const y = getTerrainHeight(x, z) + 0.3;
+      pathWaypoints.push(new THREE.Vector3(x, y, z));
+    }
+
+    const trajectoryCurve = new THREE.CatmullRomCurve3(pathWaypoints);
+
     // --- CLOUDS GENERATION ---
     const cloudsGroup = new THREE.Group();
     const cloudMat = new THREE.MeshStandardMaterial({
@@ -205,6 +233,8 @@
       transparent: true,
       opacity: 0.85
     });
+
+    const cloudSpeed = [];
 
     for (let c = 0; c < 70; c++) {
       const cloud = new THREE.Group();
@@ -226,23 +256,62 @@
       
       cloud.position.set(rand(-600, 600), rand(110, 160), rand(-600, 600));
       cloudsGroup.add(cloud);
+      cloudSpeed.push(rand(2.0, 6.0)); 
     }
     scene.add(cloudsGroup);
 
-    // --- COLOR PALETTES FOR TREES & LEAVES ---
-    const leafColors = [
-      0x2e5a1c, 
-      0x4f772d, 
-      0xd97706, 
-      0xa13d14, 
-      0xc78a19  
-    ];
+    // --- BIRDS ---
+    const birds = [];
+    const birdMat = new THREE.MeshStandardMaterial({ color: 0x1a0d00, roughness: 0.6, side: THREE.DoubleSide });
 
+    function createBirdMesh() {
+      const birdGroup = new THREE.Group();
+      
+      const wingGeo = new THREE.BufferGeometry();
+      const vertices = new Float32Array([
+        0, 0, 0,
+        2.2, 0.3, -0.8,
+        0, 0, 1.0,
+
+        0, 0, 0,
+        -2.2, 0.3, -0.8,
+        0, 0, 1.0
+      ]);
+      wingGeo.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
+      wingGeo.computeVertexNormals();
+
+      const wings = new THREE.Mesh(wingGeo, birdMat);
+      wings.castShadow = true;
+      birdGroup.add(wings);
+
+      return birdGroup;
+    }
+
+    for (let b = 0; b < 50; b++) {
+      const bird = createBirdMesh();
+      const radius = rand(20, 120);
+      const angle = rand(0, Math.PI * 2);
+      const altitude = rand(25, 55);
+
+      bird.position.set(Math.cos(angle) * radius, altitude, Math.sin(angle) * radius);
+      scene.add(bird);
+
+      birds.push({
+        mesh: bird,
+        radius: radius,
+        angle: angle,
+        altitude: altitude,
+        speed: rand(0.4, 0.9),
+        flapSpeed: rand(8, 14)
+      });
+    }
+
+    // --- TREES & ROCKS GENERATION ---
+    const leafColors = [0x2e5a1c, 0x4f772d, 0xd97706, 0xa13d14, 0xc78a19];
     const rocks = [];
     const trees = [];
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3d2511, roughness: 0.9 });
 
-    // --- TREES GENERATION ---
     for (let i = 0; i < 1800; i++) {
       const x = rand(-450, 450);
       const z = rand(-450, 450);
@@ -278,12 +347,10 @@
       }
     }
 
-    // --- ROCKS GENERATION ---
     const rockMat = new THREE.MeshStandardMaterial({ color: 0x5a5754, roughness: 0.8 });
     for (let i = 0; i < 300; i++) {
       const x = rand(-450, 450);
       const z = rand(-450, 450);
-      
       if (Math.hypot(x, z) < 10) continue;
 
       const size = rand(1.0, 3.8);
@@ -298,26 +365,6 @@
       rocks.push({ mesh: rock, radius: size, x: x, z: z });
     }
 
-    // --- GROUND LEAF PATCHES ---
-    const groundLeafGeo = new THREE.CircleGeometry(0.8, 6);
-    groundLeafGeo.rotateX(-Math.PI / 2);
-
-    for (let i = 0; i < 800; i++) {
-      const color = leafColors[Math.floor(Math.random() * leafColors.length)];
-      const patchMat = new THREE.MeshStandardMaterial({ color: color, roughness: 1.0, side: THREE.DoubleSide });
-      const patch = new THREE.Mesh(groundLeafGeo, patchMat);
-
-      const x = rand(-450, 450);
-      const z = rand(-450, 450);
-      const y = getTerrainHeight(x, z) + 0.05;
-
-      patch.position.set(x, y, z);
-      patch.rotation.y = rand(0, Math.PI * 2);
-      patch.scale.set(rand(0.6, 1.8), 1, rand(0.6, 1.8));
-      patch.receiveShadow = true;
-      scene.add(patch);
-    }
-
     // --- FALLING LEAVES PARTICLES ---
     const leafParticleCount = 250;
     const leafData = [];
@@ -330,7 +377,7 @@
 
     const dummy = new THREE.Object3D();
     for (let i = 0; i < leafParticleCount; i++) {
-      const item = {
+      leafData.push({
         x: rand(-200, 200),
         y: rand(5, 30),
         z: rand(-200, 200),
@@ -340,8 +387,7 @@
         speedY: rand(1.2, 2.5),
         swaySpeed: rand(1.5, 3.5),
         swayOffset: rand(0, Math.PI * 2)
-      };
-      leafData.push(item);
+      });
     }
     scene.add(leafInstancedMesh);
 
@@ -350,6 +396,11 @@
     let mixer = null;
     const actions = {};
     let activeAction = null;
+    
+    // PACK OF 30 FOXES
+    const packFoxes = [];
+    const PACK_COUNT = 30;
+    let packBaseProgress = 0;
 
     function fadeToAction(name, duration = 0.15, timeScale = 1.0) {
       const previousAction = activeAction;
@@ -358,9 +409,7 @@
       if (!activeAction) return;
 
       if (previousAction !== activeAction) {
-        if (previousAction) {
-          previousAction.fadeOut(duration);
-        }
+        if (previousAction) previousAction.fadeOut(duration);
 
         activeAction
           .reset()
@@ -371,6 +420,16 @@
       } else {
         activeAction.setEffectiveTimeScale(timeScale);
       }
+    }
+
+    function makeTransparent(mesh) {
+      mesh.traverse((child) => {
+        if (child.isMesh) {
+          child.material = child.material.clone();
+          child.material.transparent = true;
+          child.material.opacity = 1.0;
+        }
+      });
     }
 
     // --- LOAD FOX MODEL ---
@@ -387,15 +446,14 @@
       });
 
       foxMesh.scale.set(0.35, 0.35, 0.35); 
-      foxMesh.position.y = getTerrainHeight(0, 0) + modelYOffset;
+      foxMesh.position.set(0, getTerrainHeight(0, 0) + modelYOffset, 0);
       scene.add(foxMesh);
 
       if (gltf.animations && gltf.animations.length > 0) {
         mixer = new THREE.AnimationMixer(foxMesh);
 
         gltf.animations.forEach((clip) => {
-          const actionName = clip.name.toLowerCase();
-          actions[actionName] = mixer.clipAction(clip);
+          actions[clip.name.toLowerCase()] = mixer.clipAction(clip);
         });
 
         const findClip = (name) => gltf.animations.find(c => c.name.toLowerCase().includes(name));
@@ -411,6 +469,71 @@
         fadeToAction('idle', 0);
       }
 
+      // SPAWN 30 FOXES IN PACK
+      for (let p = 0; p < PACK_COUNT; p++) {
+        let packFox;
+        if (typeof THREE.SkeletonUtils !== 'undefined') {
+          packFox = THREE.SkeletonUtils.clone(gltf.scene);
+        } else {
+          packFox = gltf.scene.clone(true);
+        }
+
+        makeTransparent(packFox);
+        
+        const offsetX = rand(-14, 14);
+        const offsetZ = rand(-14, 14);
+        const spawnX = startX + offsetX;
+        const spawnZ = startZ + offsetZ;
+        const spawnY = getTerrainHeight(spawnX, spawnZ) + modelYOffset;
+
+        packFox.position.set(spawnX, spawnY, spawnZ);
+        packFox.scale.set(0.33, 0.33, 0.33);
+        scene.add(packFox);
+
+        let packMixer = null;
+        let runAction = null;
+        let walkAction = null;
+        let idleAction = null;
+
+        if (gltf.animations && gltf.animations.length > 0) {
+          packMixer = new THREE.AnimationMixer(packFox);
+          const runClip = gltf.animations.find(c => c.name.toLowerCase().includes('hit')) || gltf.animations[0];
+          const walkClip = gltf.animations.find(c => c.name.toLowerCase().includes('walk')) || gltf.animations[0];
+          const idleClip = gltf.animations.find(c => c.name.toLowerCase().includes('idle')) || gltf.animations[0];
+
+          runAction = packMixer.clipAction(runClip);
+          walkAction = packMixer.clipAction(walkClip);
+          idleAction = packMixer.clipAction(idleClip);
+
+          runAction.setEffectiveTimeScale(rand(3.0, 4.0));
+          runAction.play();
+        }
+
+        packFoxes.push({
+          id: p,
+          mesh: packFox,
+          mixer: packMixer,
+          runAction: runAction,
+          walkAction: walkAction,
+          idleAction: idleAction,
+          activeClip: 'run',
+          offsetX: offsetX,
+          offsetZ: offsetZ,
+          facingYaw: 0,
+          progressOffset: rand(-0.06, 0.02),
+          speedFactor: rand(0.85, 1.15),
+          hasReachedEnd: false,
+          
+          // Random wandering state attributes upon arrival
+          wanderState: 'idle',
+          stateTimer: rand(1.0, 4.0),
+          wanderAngle: rand(-Math.PI, Math.PI),
+          wanderSpeed: rand(1.5, 3.0),
+          originX: 0,
+          originZ: 0
+        });
+      }
+
       document.getElementById('loading').textContent = 'Model Loaded!';
     }, 
     (xhr) => {
@@ -419,11 +542,32 @@
     },
     (error) => {
       console.error('Failed to load foxlisa.glb:', error);
-      document.getElementById('loading').textContent = 'Error loading model (Check console)';
+      document.getElementById('loading').textContent = 'Error loading model';
     });
+
+    // Helper to transition individual pack member animations cleanly
+    function transitionPackAnimation(pf, newClip, timeScale = 1.0, duration = 0.3) {
+      if (pf.activeClip === newClip) return;
+
+      const clips = {
+        'run': pf.runAction,
+        'walk': pf.walkAction,
+        'idle': pf.idleAction
+      };
+
+      const prev = clips[pf.activeClip];
+      const next = clips[newClip];
+
+      if (prev) prev.fadeOut(duration);
+      if (next) {
+        next.reset().setEffectiveTimeScale(timeScale).fadeIn(duration).play();
+      }
+      pf.activeClip = newClip;
+    }
 
     // --- CONTROLS & CAMERA ---
     let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false, isRunning = false;
+    let autoFollowPack = false;
     let cameraYaw = 0, cameraPitch = 0.25;
     let currentFacingYaw = 0;
     let velocity = new THREE.Vector3();
@@ -467,6 +611,7 @@
       if (e.code === 'KeyA') moveLeft = true;
       if (e.code === 'KeyD') moveRight = true;
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') isRunning = true;
+      if (e.code === 'KeyF') autoFollowPack = !autoFollowPack;
       
       if (e.code === 'Space' && canJump && jumpCooldownTimer <= 0) { 
         velocity.y += 20; 
@@ -491,12 +636,27 @@
       const elapsedTime = clock.getElapsedTime();
 
       // Cloud movement
-      cloudsGroup.children.forEach(cloud => {
-        cloud.position.x += delta * 2.0;
+      cloudsGroup.children.forEach((cloud, idx) => {
+        cloud.position.x += delta * cloudSpeed[idx];
         if (cloud.position.x > 600) cloud.position.x = -600;
       });
 
-      // Falling leaf particles update
+      // Birds animation
+      birds.forEach(bird => {
+        bird.angle += bird.speed * delta * 0.3;
+        const centerX = foxMesh ? foxMesh.position.x : 0;
+        const centerZ = foxMesh ? foxMesh.position.z : 0;
+
+        bird.mesh.position.x = centerX + Math.cos(bird.angle) * bird.radius;
+        bird.mesh.position.z = centerZ + Math.sin(bird.angle) * bird.radius;
+        bird.mesh.position.y = (foxMesh ? foxMesh.position.y : 0) + bird.altitude;
+        bird.mesh.rotation.y = -bird.angle + Math.PI / 2;
+        
+        const flap = Math.sin(elapsedTime * bird.flapSpeed) * 0.4;
+        bird.mesh.children[0].rotation.z = flap;
+      });
+
+      // Falling leaf particles
       for (let i = 0; i < leafParticleCount; i++) {
         const leaf = leafData[i];
         leaf.y -= leaf.speedY * delta;
@@ -522,6 +682,207 @@
 
       if (mixer) mixer.update(delta);
 
+      // --- INDEPENDENT PACK MOVEMENT ---
+      const packSpeed = 15.0; 
+      packBaseProgress += (packSpeed / trajectoryCurve.getLength()) * delta;
+      const clampedBaseProgress = Math.min(1.0, packBaseProgress);
+      const packCenterPos = trajectoryCurve.getPointAt(clampedBaseProgress);
+
+      // UPDATE PACK OF 30 FOXES ASYNCHRONOUSLY
+      packFoxes.forEach((pf) => {
+        if (pf.mixer) pf.mixer.update(delta);
+
+        let foxProgress = (packBaseProgress + pf.progressOffset) * pf.speedFactor;
+        if (foxProgress < 0) foxProgress = 0;
+
+        if (foxProgress >= 1.0) {
+          foxProgress = 1.0;
+          if (!pf.hasReachedEnd) {
+            pf.hasReachedEnd = true;
+            pf.originX = pf.mesh.position.x;
+            pf.originZ = pf.mesh.position.z;
+            pf.wanderState = Math.random() < 0.5 ? 'idle' : 'walking';
+            pf.stateTimer = rand(2.0, 6.0);
+            
+            // STRICT REQUIREMENT: ZERO RUN/HIT ANIMATION AT DESTINATION
+            if (pf.wanderState === 'idle') {
+              transitionPackAnimation(pf, 'idle', 1.0);
+            } else {
+              transitionPackAnimation(pf, 'walk', 1); // Slower, relaxed walk animation
+            }
+
+          }
+        }
+
+        if (!pf.hasReachedEnd) {
+          // --- REGULAR PATH TRAJECTORY RUNNING ---
+          const indPos = trajectoryCurve.getPointAt(foxProgress);
+          const indTangent = trajectoryCurve.getTangentAt(foxProgress);
+          const indHeadingYaw = Math.atan2(indTangent.x, indTangent.z);
+
+          const destX = indPos.x + pf.offsetX;
+          const destZ = indPos.z + pf.offsetZ;
+
+          pf.mesh.position.x += (destX - pf.mesh.position.x) * 5.0 * delta;
+          pf.mesh.position.z += (destZ - pf.mesh.position.z) * 5.0 * delta;
+
+          // Tree Collision
+          trees.forEach(tree => {
+            const dx = pf.mesh.position.x - tree.x;
+            const dz = pf.mesh.position.z - tree.z;
+            const dist = Math.hypot(dx, dz);
+            const minDist = tree.radius + 0.35;
+            if (dist < minDist) {
+              const angle = Math.atan2(dz, dx);
+              pf.mesh.position.x = tree.x + Math.cos(angle) * minDist;
+              pf.mesh.position.z = tree.z + Math.sin(angle) * minDist;
+            }
+          });
+
+          // Rock Collision
+          rocks.forEach(rock => {
+            const dx = pf.mesh.position.x - rock.x;
+            const dz = pf.mesh.position.z - rock.z;
+            const dist = Math.hypot(dx, dz);
+            const minDist = rock.radius + 0.35;
+            if (dist < minDist) {
+              const angle = Math.atan2(dz, dx);
+              pf.mesh.position.x = rock.x + Math.cos(angle) * minDist;
+              pf.mesh.position.z = rock.z + Math.sin(angle) * minDist;
+            }
+          });
+
+          pf.mesh.position.y = getTerrainHeight(pf.mesh.position.x, pf.mesh.position.z) + modelYOffset;
+
+          let diff = indHeadingYaw - pf.facingYaw;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          pf.facingYaw += diff * 8.0 * delta;
+
+          const deltaDist = 0.4;
+          const forwardX = Math.sin(pf.facingYaw);
+          const forwardZ = Math.cos(pf.facingYaw);
+
+          const frontY = getTerrainHeight(pf.mesh.position.x + forwardX * deltaDist, pf.mesh.position.z + forwardZ * deltaDist);
+          const backY = getTerrainHeight(pf.mesh.position.x - forwardX * deltaDist, pf.mesh.position.z - forwardZ * deltaDist);
+
+          let packPitchAngle = Math.atan2(frontY - backY, deltaDist * 2);
+          packPitchAngle = THREE.MathUtils.clamp(packPitchAngle, -Math.PI / 4, Math.PI / 4);
+
+          const packTargetQuat = new THREE.Quaternion();
+          const packYawQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), pf.facingYaw);
+          const packPitchQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(-1, 0, 0), packPitchAngle);
+
+          packTargetQuat.multiplyQuaternions(packYawQuat, packPitchQuat);
+          pf.mesh.quaternion.slerp(packTargetQuat, 10.0 * delta);
+        } else {
+          // --- ARRIVED: ONLY WALK & IDLE ANIMATIONS ---
+          pf.stateTimer -= delta;
+          if (pf.stateTimer <= 0) {
+            pf.stateTimer = rand(2.5, 6.0);
+            
+            //Toggle exclusively between idle and walking
+            // if (pf.wanderState === 'walking') {
+            //   pf.wanderState = 'idle';
+            //   transitionPackAnimation(pf, 'idle', 1.0);
+            // } else {
+            //   pf.wanderState = 'walking';
+            //   pf.wanderAngle = rand(-Math.PI, Math.PI);
+            //   pf.wanderSpeed = rand(0.5, 0.7);
+            //   transitionPackAnimation(pf, 'walk', 1); // Slower walking motion
+            // }
+          }
+
+          if (pf.wanderState === 'walking') {
+            pf.wanderSpeed = 0.5;
+            pf.mesh.position.x += Math.sin(pf.wanderAngle) * pf.wanderSpeed * delta;
+            pf.mesh.position.z += Math.cos(pf.wanderAngle) * pf.wanderSpeed * delta;
+
+            const distFromArrival = Math.hypot(pf.mesh.position.x - pf.originX, pf.mesh.position.z - pf.originZ);
+            if (distFromArrival > 25.0) {
+              pf.wanderAngle = Math.atan2(pf.originX - pf.mesh.position.x, pf.originZ - pf.mesh.position.z);
+            }
+
+            // Tree Collision
+            trees.forEach(tree => {
+              const dx = pf.mesh.position.x - tree.x;
+              const dz = pf.mesh.position.z - tree.z;
+              const dist = Math.hypot(dx, dz);
+              const minDist = tree.radius + 0.35;
+              if (dist < minDist) {
+                const angle = Math.atan2(dz, dx);
+                pf.mesh.position.x = tree.x + Math.cos(angle) * minDist;
+                pf.mesh.position.z = tree.z + Math.sin(angle) * minDist;
+                pf.wanderAngle = rand(-Math.PI, Math.PI);
+              }
+            });
+
+            // Rock Collision
+            rocks.forEach(rock => {
+              const dx = pf.mesh.position.x - rock.x;
+              const dz = pf.mesh.position.z - rock.z;
+              const dist = Math.hypot(dx, dz);
+              const minDist = rock.radius + 0.35;
+              if (dist < minDist) {
+                const angle = Math.atan2(dz, dx);
+                pf.mesh.position.x = rock.x + Math.cos(angle) * minDist;
+                pf.mesh.position.z = rock.z + Math.sin(angle) * minDist;
+                pf.wanderAngle = rand(-Math.PI, Math.PI);
+              }
+            });
+
+            let diff = pf.wanderAngle - pf.facingYaw;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            pf.facingYaw += diff * 5.0 * delta;
+          }
+
+          pf.mesh.position.y = getTerrainHeight(pf.mesh.position.x, pf.mesh.position.z) + modelYOffset;
+
+          const deltaDist = 0.4;
+          const forwardX = Math.sin(pf.facingYaw);
+          const forwardZ = Math.cos(pf.facingYaw);
+
+          const frontY = getTerrainHeight(pf.mesh.position.x + forwardX * deltaDist, pf.mesh.position.z + forwardZ * deltaDist);
+          const backY = getTerrainHeight(pf.mesh.position.x - forwardX * deltaDist, pf.mesh.position.z - forwardZ * deltaDist);
+
+          let packPitchAngle = Math.atan2(frontY - backY, deltaDist * 2);
+          packPitchAngle = THREE.MathUtils.clamp(packPitchAngle, -Math.PI / 4, Math.PI / 4);
+
+          const packTargetQuat = new THREE.Quaternion();
+          const packYawQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), pf.facingYaw);
+          const packPitchQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(-1, 0, 0), packPitchAngle);
+
+          packTargetQuat.multiplyQuaternions(packYawQuat, packPitchQuat);
+          pf.mesh.quaternion.slerp(packTargetQuat, 8.0 * delta);
+        }
+      });
+
+      // --- SOLID FOX-TO-FOX COLLISIONS (PACK-TO-PACK) ---
+      for (let i = 0; i < packFoxes.length; i++) {
+        for (let j = i + 1; j < packFoxes.length; j++) {
+          const f1 = packFoxes[i];
+          const f2 = packFoxes[j];
+
+          const dx = f2.mesh.position.x - f1.mesh.position.x;
+          const dz = f2.mesh.position.z - f1.mesh.position.z;
+          const dist = Math.hypot(dx, dz);
+          const minDistance = FOX_COLLISION_RADIUS * 2.0;
+
+          if (dist < minDistance && dist > 0.0001) {
+            const overlap = (minDistance - dist) * 0.5;
+            const nx = dx / dist;
+            const nz = dz / dist;
+
+            f1.mesh.position.x -= nx * overlap;
+            f1.mesh.position.z -= nz * overlap;
+            f2.mesh.position.x += nx * overlap;
+            f2.mesh.position.z += nz * overlap;
+          }
+        }
+      }
+
+      // --- PLAYER CONTROLS & LOGIC ---
       if (isLocked && foxMesh) {
         if (jumpCooldownTimer > 0) {
           jumpCooldownTimer -= delta;
@@ -531,27 +892,47 @@
         velocity.z -= velocity.z * 10.0 * delta;
         velocity.y -= 30.0 * delta;
 
+        const moveSpeed = isRunning ? 120.0 : 50.0;
         const moveDir = new THREE.Vector3();
-        if (moveForward) moveDir.z += 1;
-        if (moveBackward) moveDir.z -= 1;
-        if (moveLeft) moveDir.x += 1;
-        if (moveRight) moveDir.x -= 1;
 
-        const isMoving = moveDir.lengthSq() > 0;
+        if (autoFollowPack && packBaseProgress < 1.0) {
+          const dx = packCenterPos.x - foxMesh.position.x;
+          const dz = packCenterPos.z - foxMesh.position.z;
+          const distToPack = Math.hypot(dx, dz);
+
+          if (distToPack > 2.0) {
+            const followAngle = Math.atan2(dx, dz);
+            velocity.x += Math.sin(followAngle) * moveSpeed * delta;
+            velocity.z += Math.cos(followAngle) * moveSpeed * delta;
+
+            let diff = followAngle - currentFacingYaw;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            currentFacingYaw += diff * 12.0 * delta;
+          }
+        } else {
+          if (moveForward) moveDir.z += 1;
+          if (moveBackward) moveDir.z -= 1;
+          if (moveLeft) moveDir.x += 1;
+          if (moveRight) moveDir.x -= 1;
+
+          if (moveDir.lengthSq() > 0) {
+            moveDir.normalize();
+            const moveAngle = Math.atan2(moveDir.x, moveDir.z) + cameraYaw;
+
+            velocity.x += Math.sin(moveAngle) * moveSpeed * delta;
+            velocity.z += Math.cos(moveAngle) * moveSpeed * delta;
+
+            let diff = moveAngle - currentFacingYaw;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            currentFacingYaw += diff * 12.0 * delta;
+          }
+        }
+
+        const isMoving = (autoFollowPack && packBaseProgress < 1.0) || moveDir.lengthSq() > 0;
 
         if (isMoving) {
-          moveDir.normalize();
-          const moveAngle = Math.atan2(moveDir.x, moveDir.z) + cameraYaw;
-
-          const moveSpeed = isRunning ? 120.0 : 50.0;
-          velocity.x += Math.sin(moveAngle) * moveSpeed * delta;
-          velocity.z += Math.cos(moveAngle) * moveSpeed * delta;
-
-          let diff = moveAngle - currentFacingYaw;
-          while (diff < -Math.PI) diff += Math.PI * 2;
-          while (diff > Math.PI) diff -= Math.PI * 2;
-          currentFacingYaw += diff * 12.0 * delta;
-
           if (isRunning) {
             fadeToAction('hit', 0.1, 5);
           } else {
@@ -588,33 +969,39 @@
           canJump = true;
         }
 
-        // --- PITCH-ONLY (UP/DOWN) SLOPE TILT CALCULATIONS ---
+        // --- SOLID PLAYER-TO-PACK FOX COLLISIONS ---
+        packFoxes.forEach((pf) => {
+          const dx = foxMesh.position.x - pf.mesh.position.x;
+          const dz = foxMesh.position.z - pf.mesh.position.z;
+          const dist = Math.hypot(dx, dz);
+          const minPlayerDist = FOX_COLLISION_RADIUS * 2.0;
+
+          if (dist < minPlayerDist && dist > 0.0001) {
+            const pushAngle = Math.atan2(dz, dx);
+            foxMesh.position.x = pf.mesh.position.x + Math.cos(pushAngle) * minPlayerDist;
+            foxMesh.position.z = pf.mesh.position.z + Math.sin(pushAngle) * minPlayerDist;
+          }
+        });
+
+        // Pitch angle calculation
         const deltaDist = 0.4;
         const forwardX = Math.sin(currentFacingYaw);
         const forwardZ = Math.cos(currentFacingYaw);
 
-        // Sample terrain height in front of and behind character
         const frontY = getTerrainHeight(foxMesh.position.x + forwardX * deltaDist, foxMesh.position.z + forwardZ * deltaDist);
         const backY = getTerrainHeight(foxMesh.position.x - forwardX * deltaDist, foxMesh.position.z - forwardZ * deltaDist);
 
-        // Calculate pitch angle based on slope direction
-        const slopeHeightDiff = frontY - backY;
-        let pitchAngle = Math.atan2(slopeHeightDiff, deltaDist * 2);
-        
-        // Clamp pitch to maintain natural posture
+        let pitchAngle = Math.atan2(frontY - backY, deltaDist * 2);
         pitchAngle = THREE.MathUtils.clamp(pitchAngle, -Math.PI / 4, Math.PI / 4);
 
-        // Positive pitch tilts the character up when going uphill (frontY > backY)
         const targetQuaternion = new THREE.Quaternion();
         const yawQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), currentFacingYaw);
         const pitchQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(-1, 0, 0), pitchAngle);
 
         targetQuaternion.multiplyQuaternions(yawQuat, pitchQuat);
-
-        // Smoothly interpolate rotation tilt
         foxMesh.quaternion.slerp(targetQuaternion, 10.0 * delta);
 
-        // Tree Collision
+        // Player Tree Collision
         trees.forEach(tree => {
           const dx = foxMesh.position.x - tree.x;
           const dz = foxMesh.position.z - tree.z;
@@ -628,7 +1015,7 @@
           }
         });
 
-        // Rock Collision
+        // Player Rock Collision
         rocks.forEach(rock => {
           const dx = foxMesh.position.x - rock.x;
           const dz = foxMesh.position.z - rock.z;
