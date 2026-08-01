@@ -1,5 +1,5 @@
 export const CONFIG = {
-  modelYOffset: 1.5,
+  modelYOffset: 1.2,
   foxCollisionRadius: 0.65,
   silverFoxYOffset: 4,
   packCount: 30,
